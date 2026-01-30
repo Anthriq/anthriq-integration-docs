@@ -1,0 +1,30 @@
+syntax = "proto3";
+
+message TimeSeriesData {
+    int32 channel_id = 1;
+    repeated double values = 2;
+    repeated int64 timestamp = 3;
+}
+
+message TimeSeriesPacket {
+    repeated TimeSeriesData channels = 1;
+}
+
+message FFTData {
+    int32 channel_id = 1;
+    repeated float magnitudes = 2;
+}
+
+message FFTPacket {
+    repeated FFTData channels = 1;
+    repeated float channelAverages = 2;
+    repeated float frequencies = 3;
+}
+
+message BandpowerPacket {
+    float delta = 1;
+    float theta = 2;
+    float alpha = 3;
+    float beta = 4;
+    float gamma = 5;
+}

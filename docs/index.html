@@ -1,0 +1,803 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Anthriq — Developer Documentation</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="docs-wrapper">
+    <aside class="docs-sidebar">
+      <div class="brand">
+        <a href="#" class="brand-link">
+          <img src="assets/anthriq-logomark.png" alt="Anthriq" class="brand-logo" width="120" height="120">
+          <span class="brand-name">Anthriq <span>Docs</span></span>
+        </a>
+      </div>
+      <nav>
+        <div class="nav-section">Overview</div>
+        <ul>
+          <li><a href="#getting-started">Getting Started</a></li>
+          <li><a href="#workflow">Workflow Guide</a></li>
+        </ul>
+        <div class="nav-section">Reference</div>
+        <ul>
+          <li><a href="#api-discovery">Discovery API</a></li>
+          <li><a href="#api-streams">Stream API</a></li>
+          <li><a href="#api-types">Types</a></li>
+          <li><a href="#data-format">Data Format</a></li>
+        </ul>
+        <div class="nav-section">Examples</div>
+        <ul>
+          <li><a href="#example-basic-discovery">basic_discovery.py</a></li>
+          <li><a href="#example-stream-management">stream_management.py</a></li>
+          <li><a href="#example-websocket-client">websocket_client.py</a></li>
+        </ul>
+      </nav>
+    </aside>
+
+    <main class="docs-main">
+      <h1>Anthriq <span class="accent">Device Integration</span></h1>
+      <p class="lead">Python SDK for integrating with Anthriq devices: discover devices, create data streams, and consume real-time data via WebSockets. This guide focuses on the <strong>Instinct</strong> headset; the same patterns apply to other Anthriq products.</p>
+
+      <section id="getting-started">
+        <h2>Getting Started</h2>
+        <h3>Installation</h3>
+        <p>Set up a Python virtual environment and install the required dependencies:</p>
+        <pre><code>python3 -m venv venv
+source venv/bin/activate   # On Windows: venv\Scripts\activate
+pip install -r requirements.txt</code></pre>
+        <p><strong>Dependencies:</strong> The SDK requires <code>protobuf</code> and <code>websockets</code> for data consumption. Device discovery and stream management use only the Python standard library, so they work without external dependencies.</p>
+        <h3>Quick Start</h3>
+        <p>Here's a minimal example that discovers a device, creates a data stream, and starts it:</p>
+        <pre><code>from instinct_discovery import discover, create_stream, start_stream
+
+# Discover devices on the local network
+devices = discover(timeout=3.0)
+if devices:
+    target = devices[0]
+    
+    # Define a stream: EEG source → WebSocket output
+    nodes = [
+        {
+            "type": "EXECUTABLE",
+            "executable": "node /usr/share/engines/worker-scripts/EEGStream.js",
+            "config": {"sampleRate": 960}
+        },
+        {
+            "type": "EXECUTABLE",
+            "executable": "node /usr/share/engines/worker-scripts/WebSocket.js",
+            "config": {"port": 36006}
+        }
+    ]
+    pipes = [{"source": 0, "destination": 1}]
+    
+    # Create and start the stream
+    resp = create_stream(target.ip_address, nodes, pipes)
+    start_stream(target.ip_address, resp["id"])
+    
+    # Now connect to ws://&lt;target.ip_address&gt;:36006 to receive data</code></pre>
+      </section>
+
+      <section id="workflow">
+        <h2>Workflow Guide</h2>
+        <p>The integration workflow consists of four main steps: <strong>Discover</strong> devices on your network, <strong>Create & Start</strong> a data stream, <strong>Consume</strong> real-time data via WebSocket, and <strong>Stop & Cleanup</strong> when finished.</p>
+        <div class="workflow-steps">
+          <div class="workflow-step">
+            <h4>1. Discovery</h4>
+            <p>Use <code>discover()</code> to find Anthriq devices on your local network. The function sends a UDP broadcast on port <code>48010</code> and waits for responses. Returns a list of <code>DiscoveredHeadset</code> objects containing the device IP address, name, model, version, capabilities, and channel information.</p>
+          </div>
+          <div class="workflow-step">
+            <h4>2. Stream Management</h4>
+            <p>Define a data processing pipeline using <strong>Nodes</strong> (processing units like EEG sources or WebSocket servers) and <strong>Pipes</strong> (connections between nodes). Use <code>create_stream()</code> to register the pipeline on the device via HTTP API (default port <code>42069</code>), then <code>start_stream()</code> to begin data flow.</p>
+          </div>
+          <div class="workflow-step">
+            <h4>3. Consuming Data</h4>
+            <p>Connect to the WebSocket endpoint exposed by your stream (e.g., <code>ws://192.168.1.100:36006</code>). Data arrives as binary Protocol Buffer messages. Use <code>TimeSeriesPacket</code> from <code>proto.packets_pb2</code> to decode and access channel data, timestamps, and sample values.</p>
+          </div>
+          <div class="workflow-step">
+            <h4>4. Cleanup</h4>
+            <p>Always call <code>stop_stream()</code> to pause data flow, then <code>kill_stream()</code> to remove the stream configuration from the device. This frees device resources and ensures clean shutdown.</p>
+          </div>
+        </div>
+      </section>
+
+      <section id="api-discovery">
+        <h2>Discovery API</h2>
+        <div class="api-item">
+          <h3><code>discover</code></h3>
+          <div class="signature">discover(timeout=3.0, discovery_port=48010, debug=False) → List[DiscoveredHeadset]</div>
+          <p>Discovers all Anthriq devices (including Instinct headsets) on the local network using UDP broadcast. The function sends a discovery message and collects responses from devices that are powered on and connected to the same network.</p>
+          <dl class="param-list">
+            <dt>timeout</dt><dd><code>float</code> — Maximum time in seconds to wait for device responses. Default is <code>3.0</code>. Increase for slower networks or when devices may take longer to respond.</dd>
+            <dt>discovery_port</dt><dd><code>int</code> — UDP port number for the discovery broadcast. Default is <code>48010</code>. Change only if your network configuration requires a different port.</dd>
+            <dt>debug</dt><dd><code>bool</code> — If <code>True</code>, prints verbose logging information during the discovery process. Useful for troubleshooting network issues. Default is <code>False</code>.</dd>
+          </dl>
+          <p class="returns"><strong>Returns:</strong> A list of <code>DiscoveredHeadset</code> objects, one for each device found. Each object contains:</p>
+          <ul>
+            <li><code>ip_address</code> — The device's IP address (e.g., <code>"192.168.1.100"</code>)</li>
+            <li><code>discovery_data</code> — A <code>DiscoveryResponse</code> object with device name, model, firmware version, capabilities (motors, IMU, impedance), and channel information</li>
+          </ul>
+          <p><strong>Raises:</strong> <code>OSError</code> if there's a network error during the discovery process (e.g., socket creation failure, broadcast send failure).</p>
+          <p><strong>Example:</strong></p>
+          <pre><code>from instinct_discovery import discover
+
+# Discover devices with default 3-second timeout
+devices = discover()
+
+# Or with custom timeout and debug output
+devices = discover(timeout=5.0, debug=True)
+
+if devices:
+    for device in devices:
+        print(f"Found: {device.discovery_data.name} at {device.ip_address}")
+        print(f"Model: {device.discovery_data.model}")
+        print(f"Version: {device.discovery_data.version}")</code></pre>
+        </div>
+      </section>
+
+      <section id="api-streams">
+        <h2>Stream API</h2>
+        <p>Stream management functions communicate with the device's HTTP API (default port <code>42069</code>). Streams are defined as a graph of <strong>nodes</strong> (processing units) connected by <strong>pipes</strong> (data connections). Node and pipe IDs can be omitted—they are automatically generated as UUIDs. You can reference nodes by their position index (0, 1, 2...) in the <code>pipes</code> list.</p>
+        
+        <div class="api-item">
+          <h3><code>create_stream</code></h3>
+          <div class="signature">create_stream(ip_address, nodes, pipes, stream_id=None, meta=None, port=42069, timeout=10.0) → dict</div>
+          <p>Creates a new data processing stream on the device. The stream is defined by a list of nodes and pipes that connect them. The stream is created in a stopped state—call <code>start_stream()</code> to begin data flow.</p>
+          <dl class="param-list">
+            <dt>ip_address</dt><dd><code>str</code> — The device's IP address (from <code>DiscoveredHeadset.ip_address</code>).</dd>
+            <dt>nodes</dt><dd><code>List[Dict]</code> — List of node configurations. Each node is a dictionary with <code>type</code> (e.g., <code>"EXECUTABLE"</code>), <code>executable</code> (path to the processing script), and <code>config</code> (node-specific settings). Optional <code>id</code> field—if omitted, a UUID is generated.</dd>
+            <dt>pipes</dt><dd><code>List[Dict]</code> — List of pipe configurations connecting nodes. Each pipe has <code>source</code> and <code>destination</code> (node index or ID). Optional <code>id</code> field—if omitted, a UUID is generated.</dd>
+            <dt>stream_id</dt><dd><code>str | None</code> — Optional unique identifier for the stream. If <code>None</code>, a UUID is automatically generated.</dd>
+            <dt>meta</dt><dd><code>Dict | None</code> — Optional metadata dictionary (e.g., <code>{"name": "My Stream"}</code>).</dd>
+            <dt>port</dt><dd><code>int</code> — HTTP API port on the device. Default is <code>42069</code>.</dd>
+            <dt>timeout</dt><dd><code>float</code> — Request timeout in seconds. Default is <code>10.0</code>.</dd>
+          </dl>
+          <p class="returns"><strong>Returns:</strong> A dictionary containing the API response. The response includes an <code>"id"</code> field with the stream ID (useful if you didn't provide one).</p>
+          <p><strong>Raises:</strong> <code>StreamCreationError</code> if the stream creation fails (e.g., invalid configuration, device error).</p>
+        </div>
+        
+        <div class="api-item">
+          <h3><code>start_stream</code></h3>
+          <div class="signature">start_stream(ip_address, stream_id, port=42069, timeout=10.0) → dict</div>
+          <p>Starts data flow for an existing stream. Once started, data flows through the pipeline and output nodes (like WebSocket servers) become active and ready to accept connections.</p>
+          <dl class="param-list">
+            <dt>ip_address</dt><dd><code>str</code> — The device's IP address.</dd>
+            <dt>stream_id</dt><dd><code>str</code> — The unique identifier of the stream to start (from <code>create_stream()</code> response).</dd>
+            <dt>port</dt><dd><code>int</code> — HTTP API port. Default is <code>42069</code>.</dd>
+            <dt>timeout</dt><dd><code>float</code> — Request timeout in seconds. Default is <code>10.0</code>.</dd>
+          </dl>
+          <p class="returns"><strong>Returns:</strong> A dictionary containing the API response.</p>
+          <p><strong>Raises:</strong> <code>StreamOperationError</code> if starting the stream fails (e.g., stream not found, device error).</p>
+        </div>
+        
+        <div class="api-item">
+          <h3><code>stop_stream</code></h3>
+          <div class="signature">stop_stream(ip_address, stream_id, port=42069, timeout=10.0) → dict</div>
+          <p>Pauses data flow for a running stream. The stream configuration remains on the device, so you can restart it later with <code>start_stream()</code>.</p>
+          <dl class="param-list">
+            <dt>ip_address</dt><dd><code>str</code> — The device's IP address.</dd>
+            <dt>stream_id</dt><dd><code>str</code> — The unique identifier of the stream to stop.</dd>
+            <dt>port</dt><dd><code>int</code> — HTTP API port. Default is <code>42069</code>.</dd>
+            <dt>timeout</dt><dd><code>float</code> — Request timeout in seconds. Default is <code>10.0</code>.</dd>
+          </dl>
+          <p class="returns"><strong>Returns:</strong> A dictionary containing the API response.</p>
+          <p><strong>Raises:</strong> <code>StreamOperationError</code> if stopping the stream fails.</p>
+        </div>
+        
+        <div class="api-item">
+          <h3><code>kill_stream</code></h3>
+          <div class="signature">kill_stream(ip_address, stream_id, port=42069, timeout=10.0) → None</div>
+          <p>Permanently deletes a stream configuration from the device. This frees device resources. Always call this when you're done with a stream, even if you've already stopped it.</p>
+          <dl class="param-list">
+            <dt>ip_address</dt><dd><code>str</code> — The device's IP address.</dd>
+            <dt>stream_id</dt><dd><code>str</code> — The unique identifier of the stream to delete.</dd>
+            <dt>port</dt><dd><code>int</code> — HTTP API port. Default is <code>42069</code>.</dd>
+            <dt>timeout</dt><dd><code>float</code> — Request timeout in seconds. Default is <code>10.0</code>.</dd>
+          </dl>
+          <p class="returns"><strong>Returns:</strong> <code>None</code></p>
+          <p><strong>Raises:</strong> <code>StreamOperationError</code> if deleting the stream fails.</p>
+        </div>
+        
+        <p><strong>Exception Hierarchy:</strong> All stream functions may raise <code>StreamError</code> (base exception), <code>StreamCreationError</code> (for <code>create_stream</code> failures), or <code>StreamOperationError</code> (for <code>start_stream</code>, <code>stop_stream</code>, <code>kill_stream</code> failures).</p>
+      </section>
+
+      <section id="api-types">
+        <h2>Data Types</h2>
+        <p>The following types are available from <code>instinct_discovery</code> and represent device information returned during discovery:</p>
+        
+        <div class="api-item">
+          <h3><code>DiscoveredHeadset</code></h3>
+          <p>Represents a discovered device on the network. Returned by <code>discover()</code>.</p>
+          <dl class="param-list">
+            <dt>ip_address</dt><dd><code>str</code> — The device's IP address (e.g., <code>"192.168.1.100"</code>). Use this for all API calls.</dd>
+            <dt>discovery_data</dt><dd><code>DiscoveryResponse</code> — Complete device information including name, model, version, capabilities, and channels.</dd>
+          </dl>
+        </div>
+        
+        <div class="api-item">
+          <h3><code>DiscoveryResponse</code></h3>
+          <p>Device metadata returned during discovery.</p>
+          <dl class="param-list">
+            <dt>name</dt><dd><code>str</code> — Human-readable device name.</dd>
+            <dt>model</dt><dd><code>str</code> — Device model identifier.</dd>
+            <dt>version</dt><dd><code>str</code> — Firmware version string.</dd>
+            <dt>capabilities</dt><dd><code>HeadsetCapabilities</code> — Feature flags indicating supported functionality.</dd>
+            <dt>channels</dt><dd><code>List[DiscoveryChannel]</code> — List of available data channels with connection status.</dd>
+          </dl>
+        </div>
+        
+        <div class="api-item">
+          <h3><code>HeadsetCapabilities</code></h3>
+          <p>Boolean flags indicating device capabilities.</p>
+          <dl class="param-list">
+            <dt>motors</dt><dd><code>bool</code> — Whether the device supports motor control.</dd>
+            <dt>imu</dt><dd><code>bool</code> — Whether the device has an Inertial Measurement Unit (IMU).</dd>
+            <dt>impedance</dt><dd><code>bool</code> — Whether the device supports impedance measurement.</dd>
+          </dl>
+        </div>
+        
+        <div class="api-item">
+          <h3><code>DiscoveryChannel</code></h3>
+          <p>Information about a single data channel on the device.</p>
+          <dl class="param-list">
+            <dt>name</dt><dd><code>str</code> — Channel name (e.g., <code>"C3"</code>, <code>"O1"</code>).</dd>
+            <dt>is_connected</dt><dd><code>bool</code> — Whether the channel electrode is currently connected.</dd>
+            <dt>data_type</dt><dd><code>str</code> — Type of data this channel provides (e.g., <code>"eeg"</code>, <code>"cms"</code>, <code>"drl"</code>).</dd>
+            <dt>is_motor_connected</dt><dd><code>bool</code> — Whether the motor for this channel is connected (if applicable).</dd>
+            <dt>channel_index</dt><dd><code>int</code> — Numeric index of the channel (0-based).</dd>
+          </dl>
+        </div>
+      </section>
+
+      <section id="data-format">
+        <h2>Data Format</h2>
+        <p>Data received via WebSocket is encoded as binary Protocol Buffer messages. The Python SDK includes generated protobuf classes in <code>proto.packets_pb2</code> for decoding these messages.</p>
+        
+        <h3>TimeSeriesPacket</h3>
+        <p>The primary data type for real-time time-series data (e.g., EEG signals). Each packet contains data from multiple channels across multiple time samples.</p>
+        <dl class="param-list">
+          <dt>channels</dt><dd><code>repeated TimeSeriesData</code> — Array of channel data. Each <code>TimeSeriesData</code> contains:
+            <ul>
+              <li><code>channel_id</code> — Integer identifier for the channel</li>
+              <li><code>values</code> — Array of sample values (doubles) for this channel</li>
+              <li><code>timestamp</code> — Array of timestamps (int64) corresponding to each sample</li>
+            </ul>
+          </dd>
+        </dl>
+        <p><strong>Data Layout:</strong> Data is organized in channel-major format: <code>packet.channels[channel_index].values[sample_index]</code>. To convert to time-major format (samples × channels), iterate over samples and collect values from all channels:</p>
+        <pre><code># Channel-major access
+channel_0_samples = packet.channels[0].values
+
+# Time-major conversion
+num_samples = len(packet.channels[0].values)
+for sample_idx in range(num_samples):
+    time_point = [ch.values[sample_idx] for ch in packet.channels]
+    # time_point is [channel_0_value, channel_1_value, ...]</code></pre>
+        
+        <h3>Other Packet Types</h3>
+        <p>The protocol buffer schema also defines:</p>
+        <ul>
+          <li><code>FFTPacket</code> — Fast Fourier Transform results with magnitudes, frequencies, and channel averages</li>
+          <li><code>BandpowerPacket</code> — Band power values (delta, theta, alpha, beta, gamma)</li>
+        </ul>
+        <p>If you modify <code>proto/packets.proto</code>, regenerate the Python code using <code>protoc</code>:</p>
+        <pre><code>protoc --python_out=. proto/packets.proto</code></pre>
+      </section>
+
+      <section id="examples">
+        <h2>Example Scripts</h2>
+        <p>Complete, runnable example scripts demonstrating device discovery, stream management, and data consumption. All scripts are ready to use—run them from the project root directory.</p>
+        
+        <div class="download-links">
+          <a href="../examples/basic_discovery.py" download class="download-link">basic_discovery.py</a>
+          <a href="../examples/stream_management.py" download class="download-link">stream_management.py</a>
+          <a href="../examples/websocket_client.py" download class="download-link">websocket_client.py</a>
+        </div>
+
+        <h3 id="example-basic-discovery">basic_discovery.py</h3>
+        <p>A minimal example that discovers all Anthriq devices on your local network. Uses the default 3-second timeout and prints detailed information about each device found, including name, IP address, model, firmware version, capabilities (motors, IMU, impedance), and the number of available channels.</p>
+        <p><strong>Usage:</strong> <code>python examples/basic_discovery.py</code></p>
+        <p><strong>What it does:</strong> Sends a UDP broadcast discovery message and collects responses. Perfect for verifying device connectivity and network configuration.</p>
+        <pre><code>#!/usr/bin/env python3
+"""
+Basic Discovery Example
+
+This example demonstrates the simplest way to discover Instinct headsets
+on the local network using the default settings.
+"""
+
+import sys
+from pathlib import Path
+
+# Add parent directory to path to import instinct_discovery
+sys.path.insert(0, str(Path(__file__).parent.parent))
+
+from instinct_discovery import discover
+
+
+def main():
+    """Discover and display all Instinct headsets."""
+    print("Discovering Instinct headsets on the local network...")
+    print("This may take a few seconds...\n")
+
+    try:
+        # Discover headsets with default timeout (3 seconds)
+        discovered = discover()
+
+        if not discovered:
+            print("No headsets found on the network.")
+            print("Make sure:")
+            print("  - The headset is powered on")
+            print("  - The headset is on the same network")
+            print("  - Firewall allows UDP broadcasts on port 48010")
+            return
+
+        print(f"Found {len(discovered)} headset(s):\n")
+
+        for i, device in enumerate(discovered, 1):
+            print(f"Headset {i}:")
+            print(f"  Name: {device.discovery_data.name}")
+            print(f"  IP Address: {device.ip_address}")
+            print(f"  Model: {device.discovery_data.model}")
+            print(f"  Version: {device.discovery_data.version}")
+            print(f"  Capabilities:")
+            print(f"    - Motors: {device.discovery_data.capabilities.motors}")
+            print(f"    - IMU: {device.discovery_data.capabilities.imu}")
+            print(f"    - Impedance: {device.discovery_data.capabilities.impedance}")
+            print(f"  Channels: {len(device.discovery_data.channels)}")
+            print()
+
+    except OSError as error:
+        print(f"Network error: {error}")
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()</code></pre>
+
+        <h3 id="example-stream-management">stream_management.py</h3>
+        <p>A comprehensive example demonstrating the complete stream lifecycle: device discovery, stream creation, starting data flow, consuming data via WebSocket for 10 seconds, then stopping and cleaning up. This is the best script to run first—it verifies your entire setup and shows live data streaming.</p>
+        <p><strong>Usage:</strong> <code>python examples/stream_management.py</code></p>
+        <p><strong>What it does:</strong></p>
+        <ol>
+          <li>Discovers devices on the network (10-second timeout)</li>
+          <li>Creates a stream with an EEG source node (960 Hz sample rate) connected to a WebSocket output node (port 36006)</li>
+          <li>Starts the stream to begin data flow</li>
+          <li>Connects a WebSocket client and prints incoming data packets for 10 seconds</li>
+          <li>Stops the stream and deletes it from the device</li>
+        </ol>
+        <p>This script automatically handles cleanup, so it's safe to run multiple times.</p>
+        <pre><code>#!/usr/bin/env python3
+"""
+Stream Management Example
+
+This example demonstrates how to create, start, stop, and delete streams
+on Instinct headsets using the stream management API.
+"""
+
+import json
+import sys
+import time
+from pathlib import Path
+
+# Add parent directory to path to import instinct_discovery
+sys.path.insert(0, str(Path(__file__).parent.parent))
+
+from instinct_discovery import (
+    discover,
+    create_stream,
+    start_stream,
+    stop_stream,
+    kill_stream,
+    StreamCreationError,
+    StreamOperationError,
+)
+
+
+def load_config(config_path: str = "config.json") -> dict:
+    """
+    Load configuration from JSON file.
+
+    Args:
+        config_path: Path to the config file (default: config.json)
+
+    Returns:
+        Configuration dictionary
+
+    Raises:
+        FileNotFoundError: If config file doesn't exist
+        json.JSONDecodeError: If config file is invalid JSON
+    """
+    config_file = Path(__file__).parent.parent / config_path
+    if not config_file.exists():
+        raise FileNotFoundError(f"Config file not found: {config_file}")
+
+    with open(config_file, "r") as f:
+        return json.load(f)
+
+
+def create_example_stream_config():
+    """
+    Create an example stream configuration with EEG source and WebSocket output.
+
+    This creates a simple stream with:
+    - EEG source node (index 0)
+    - WebSocket output node (index 1)
+
+    Note: IDs will be auto-generated by create_stream function.
+    """
+    # Define nodes (without IDs - they'll be auto-generated)
+    # Use indices in pipes to reference nodes
+    nodes = [
+        {
+            "type": "EXECUTABLE",
+            "meta": {"type": "SOURCE"},
+            "executable": "node /usr/share/engines/worker-scripts/EEGStream.js",
+            "config": {
+                "sampleRate": 960,
+                "referenceConfig": {
+                    "enabled": False,
+                    "mode": "",
+                    "channelReferencingChannelIndex": 16,
+                    "averageReferencingChannelIndices": [
+                        0, 1, 2, 3, 6, 10, 8, 9, 7, 12, 13, 14, 15, 18, 19, 20, 21, 22, 23
+                    ],
+                },
+                "amplitudes": [3],
+                "frequencies": [4],
+                "randomness": False,
+            },
+        },
+        {
+            "type": "EXECUTABLE",
+            "meta": {"type": "OUTPUT"},
+            "executable": "node /usr/share/engines/worker-scripts/WebSocket.js",
+            "config": {"port": 36006},
+        },
+    ]
+
+    # Define pipes (connections between nodes using indices)
+    # Indices will be converted to auto-generated node IDs
+    pipes = [
+        {"source": 0, "destination": 1},  # EEG source -&gt; WebSocket output
+    ]
+
+    # Stream metadata
+    meta = {
+        "name": "Streams - Realtime stream",
+    }
+
+    return nodes, pipes, meta
+
+
+def main():
+    """Demonstrate stream management operations."""
+    print("Instinct Stream Management Example")
+    print("=" * 50)
+    print()
+
+    # Step 1: Load configuration
+    # Step 1: Discover headset
+    print("Step 1: Discovering headset...")
+    try:
+        devices = discover(timeout=10.0)
+        if not devices:
+            print("No headsets found. Please ensure a headset is on the network.")
+            sys.exit(1)
+        device = devices[0]
+        ip_address = device.ip_address
+        port = 42069  # Default port
+        print(f"  Found headset: {device.discovery_data.name} at {ip_address}")
+    except Exception as e:
+        print(f"Discovery failed: {e}")
+        sys.exit(1)
+    print()
+
+    # Step 2: Create stream configuration
+    print("Step 2: Creating stream configuration...")
+    nodes, pipes, meta = create_example_stream_config()
+    print(f"  Nodes: {len(nodes)} (IDs will be auto-generated)")
+    print(f"  Pipes: {len(pipes)} (IDs will be auto-generated)")
+    print()
+
+    # Step 3: Create the stream (stream_id will be auto-generated)
+    print("Step 3: Creating stream on headset...")
+    try:
+        response = create_stream(
+            ip_address=ip_address,
+            nodes=nodes,
+            pipes=pipes,
+            meta=meta,
+            port=port,
+        )
+        # Extract stream_id from response (it's added by create_stream)
+        stream_id = response.get("id") if isinstance(response, dict) else None
+        if not stream_id:
+            print("  Warning: Could not determine stream ID from response")
+            print("  Response:", response)
+            sys.exit(1)
+        print(f"✓ Stream created successfully")
+        print(f"  Stream ID: {stream_id}")
+    except StreamCreationError as e:
+        print(f"✗ Failed to create stream: {e}")
+        sys.exit(1)
+    print()
+
+    # Step 4: Start the stream
+    print("Step 4: Starting stream...")
+    try:
+        response = start_stream(ip_address=ip_address, stream_id=stream_id, port=port)
+        print(f"✓ Stream started successfully")
+        if response:
+            print(f"  Response: {response}")
+    except StreamOperationError as e:
+        print(f"✗ Failed to start stream: {e}")
+        # Continue anyway to try cleanup
+    print()
+
+    # Wait a bit to let the stream run, and connect with websocket client
+    # The client defaults to 36006 which matches our config
+    print("Stream is running... connecting WebSocket client for 10 seconds...")
+    print("=" * 30 + " CLIENT OUTPUT " + "=" * 30)
+
+    import asyncio
+    # Import the function from the local file
+    try:
+        from examples.websocket_client import connect_and_stream
+        asyncio.run(connect_and_stream(ip_address, 36006, duration=10.0))
+    except ImportError:
+        # Fallback if import fails (e.g. run from different dir)
+        print("  Could not import websocket_client. Using simple sleep instead.")
+        time.sleep(10)
+    except Exception as e:
+        print(f"  Error running websocket client: {e}")
+
+    print("=" * 30 + " END CLIENT " + "=" * 32)
+    print()
+
+    # Step 5: Stop the stream
+    print("Step 5: Stopping stream...")
+    try:
+        response = stop_stream(ip_address=ip_address, stream_id=stream_id, port=port)
+        print(f"✓ Stream stopped successfully")
+        if response:
+            print(f"  Response: {response}")
+    except StreamOperationError as e:
+        print(f"✗ Failed to stop stream: {e}")
+        # Continue anyway to try cleanup
+    print()
+
+    # Step 6: Delete (kill) the stream
+    print("Step 6: Deleting stream...")
+    try:
+        kill_stream(ip_address=ip_address, stream_id=stream_id, port=port)
+        print(f"✓ Stream deleted successfully")
+    except StreamOperationError as e:
+        print(f"✗ Failed to delete stream: {e}")
+        sys.exit(1)
+    print()
+
+    print("=" * 50)
+    print("Stream management example completed successfully!")
+
+
+if __name__ == "__main__":
+    main()</code></pre>
+
+        <h3 id="example-websocket-client">websocket_client.py</h3>
+        <p>A standalone WebSocket client that connects to an existing stream's WebSocket output. Reads the device IP address from <code>config.json</code> (or uses a default), connects to port <code>36006</code>, and continuously receives and decodes Protocol Buffer messages. Prints packet statistics (count, size, packets per second) and sample data values.</p>
+        <p><strong>Usage:</strong> <code>python examples/websocket_client.py</code></p>
+        <p><strong>What it does:</strong></p>
+        <ul>
+          <li>Loads device IP from <code>config.json</code> (falls back to <code>192.168.1.100</code> if not found)</li>
+          <li>Connects to <code>ws://&lt;ip&gt;:36006</code></li>
+          <li>Decodes incoming binary messages as <code>TimeSeriesPacket</code> protobuf objects</li>
+          <li>Displays packet metadata and reshapes data from channel-major to time-major format</li>
+          <li>Prints the first 5 packets in full, then throttles output to every 10th packet</li>
+          <li>Runs until interrupted with Ctrl+C</li>
+        </ul>
+        <p><strong>Note:</strong> This script requires an active stream with a WebSocket output node. Run <code>stream_management.py</code> first, or ensure another process has created and started a stream.</p>
+        <pre><code>#!/usr/bin/env python3
+"""
+WebSocket Client Example for Instinct Headsets
+
+This example demonstrates how to:
+1. Connect to an existing stream's WebSocket output
+2. Receive Protobuf-encoded data
+3. Decode the data using the generated Protocol Buffer classes
+"""
+
+import asyncio
+import json
+import sys
+from pathlib import Path
+import time
+from typing import Optional
+
+import websockets
+
+# Add parent directory to path to allow importing from proto and instinct_discovery
+sys.path.insert(0, str(Path(__file__).parent.parent))
+
+# Import the generated protobuf classes
+# Ensure proto/packets_pb2.py exists (compile packets.proto if needed)
+try:
+    from proto.packets_pb2 import TimeSeriesPacket
+except ImportError:
+    print("Error: Could not import protobuf classes.")
+    print("Make sure 'proto/packets_pb2.py' exists.")
+    print("You may need to generate it from 'proto/packets.proto' using protoc.")
+    sys.exit(1)
+
+
+def load_config(config_path: str = "config.json") -> dict:
+    """Load configuration from JSON file."""
+    config_file = Path(__file__).parent.parent / config_path
+    if not config_file.exists():
+        # Default config if file not found
+        return {"headset": {"ip_address": "192.168.1.100", "port": 42069}}
+
+    with open(config_file, "r") as f:
+        return json.load(f)
+
+
+import pprint
+
+async def connect_and_stream(ip_address: str, websocket_port: int, duration: Optional[float] = None):
+    """
+    Connect to the headset's WebSocket server and stream data.
+
+    Args:
+        ip_address: IP address of the headset
+        websocket_port: Port of the WebSocket output node (e.g., 36006)
+        duration: Optional duration in seconds to stream for. If None, stream indefinitely.
+    """
+    uri = f"ws://{ip_address}:{websocket_port}"
+    print(f"Connecting to WebSocket at {uri}...")
+
+    try:
+        async with websockets.connect(uri) as websocket:
+            print(f"✓ Connected to {uri}")
+            print("Listening for data packets...")
+            print("-" * 50)
+
+            packet_count = 0
+            start_time = time.time()
+
+            while True:
+                # Check duration
+                if duration is not None and (time.time() - start_time) &gt; duration:
+                    print(f"\nTime limit of {duration}s reached.")
+                    break
+
+                try:
+                    # Receive binary message with timeout
+                    try:
+                        message = await asyncio.wait_for(websocket.recv(), timeout=1.0)
+                    except asyncio.TimeoutError:
+                        continue
+
+                    packet_count += 1
+                    msg_len = len(message)
+
+                    # Assume TimeSeriesPacket
+                    packet = TimeSeriesPacket()
+                    try:
+                        # Parse the protobuf message
+                        packet.ParseFromString(message)
+
+                        # Reshape data: Channel-Major -&gt; Time-Major
+                        formatted_samples = []
+                        num_samples = 0
+
+                        if packet.channels:
+                            num_samples = len(packet.channels[0].values)
+                            for i in range(num_samples):
+                                time_point = [ch.values[i] for ch in packet.channels]
+                                formatted_samples.append(time_point)
+
+                        # Always print the first few packets to ensure visibility
+                        # Then throttle to avoid flooding
+                        if packet_count &lt;= 5 or packet_count % 10 == 0:
+                            current_time = time.time()
+                            elapsed = current_time - start_time
+                            fps = packet_count / elapsed if elapsed &gt; 0 else 0
+
+                            print(f"\nPacket #{packet_count} | {msg_len} bytes | {fps:.1f} PPS")
+                            print(f"  Dimensions: {len(packet.channels)} channels x {num_samples} samples")
+
+                            if formatted_samples:
+                                print("  Data (First sample):")
+                                pprint.pprint(formatted_samples[0])
+
+                    except Exception as e:
+                        print(f"Failed to parse Protobuf message: {e}")
+
+                except websockets.exceptions.ConnectionClosed:
+                    print("WebSocket connection closed")
+                    break
+                except Exception as e:
+                    print(f"Error receiving/processing message: {e}")
+                    break
+
+    except ConnectionRefusedError:
+        print(f"✗ Connection refused to {uri}")
+        print("  Ensure the stream is RUNNING and the WebSocket output node is configured on this port.")
+    except Exception as e:
+        print(f"✗ Failed to connect: {e}")
+
+
+def main():
+    """Main entry point."""
+    print("Instinct WebSocket Client")
+    print("=" * 50)
+
+    # Load configuration
+    config = load_config()
+    ip_address = config.get("headset", {}).get("ip_address")
+
+    if not ip_address:
+        print("Error: headset IP address not found in config.json")
+        sys.exit(1)
+
+    # Standard WebSocket port used in the stream_management.py example
+    # This matches the "port": 36006 in the WebSocket node config
+    WEBSOCKET_PORT = 36006
+
+    print("\nInstructions:")
+    print("1. Ensure 'stream_management.py' (or similar) is running to create/start the stream.")
+    print("2. The stream must have a WebSocket output node listening on port 36006.")
+    print("3. Press Ctrl+C to exit this client.\n")
+
+    try:
+        # Run the async client
+        asyncio.run(connect_and_stream(ip_address, WEBSOCKET_PORT))
+    except KeyboardInterrupt:
+        print("\nClient stopped by user.")
+
+
+if __name__ == "__main__":
+    main()</code></pre>
+
+        <h3>Configuration</h3>
+        <p>Some examples support an optional <code>config.json</code> file in the project root for device settings:</p>
+        <pre><code>{
+  "headset": {
+    "ip_address": "192.168.1.100",
+    "port": 42069
+  }
+}</code></pre>
+        <p>If <code>config.json</code> is missing, examples use sensible defaults. The <code>ip_address</code> is required for <code>websocket_client.py</code>; other examples discover devices automatically.</p>
+      </section>
+
+      <footer class="docs-footer">
+        <p>ISC License — Nexstem India Private Limited. Anthriq device integration for internal and external developers.</p>
+      </footer>
+    </main>
+  </div>
+  <script>
+    (function () {
+      var nav = document.querySelector('.docs-sidebar nav');
+      var links = nav ? nav.querySelectorAll('a[href^="#"]') : [];
+      function setActive() {
+        var top = window.scrollY;
+        var best = null;
+        links.forEach(function (a) {
+          var id = a.getAttribute('href').slice(1);
+          var el = id ? document.getElementById(id) : null;
+          if (el) {
+            var rect = el.getBoundingClientRect();
+            if (rect.top <= 120) best = a;
+          }
+        });
+        links.forEach(function (a) { a.classList.remove('active'); });
+        if (best) best.classList.add('active');
+      }
+      window.addEventListener('scroll', setActive);
+      window.addEventListener('load', setActive);
+    })();
+  </script>
+</body>
+</html>

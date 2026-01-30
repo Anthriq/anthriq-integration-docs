@@ -1,0 +1,28 @@
+# Anthriq Device Integration - Python SDK
+# Python 3.8+ required
+#
+# Installation:
+#   pip install -r requirements.txt
+#
+# -----------------------------------------------------------------------------
+# Standard library (built-in; no pip install needed)
+# -----------------------------------------------------------------------------
+# Discovery (instinct_discovery/discovery.py):
+#   json, socket, threading, time, typing
+#
+# Streams (instinct_discovery/streams.py):
+#   json, uuid, typing, urllib.request, urllib.error
+#
+# Types (instinct_discovery/types.py):
+#   dataclasses, typing
+#
+# Examples may also use: pathlib, sys, asyncio, time, pprint
+# -----------------------------------------------------------------------------
+#
+# External packages (install via pip):
+
+# Protocol Buffers - decode binary data from device streams
+protobuf==3.20.3
+
+# WebSocket client - connect to device WebSocket endpoints
+websockets==12.6
